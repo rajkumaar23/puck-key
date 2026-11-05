@@ -19,6 +19,7 @@
 // callbacks (the TLS handshake would stall the GATT stack).
 
 #include "notify.h"
+#include "ca_cert.h"
 #include "notify_core.h"
 #include "secrets.h"      // TG_BOT_TOKEN / TG_CHAT_ID (same TU-independence as receiver.ino)
 #include <Arduino.h>
@@ -92,7 +93,7 @@ static int mapResetReason(esp_reset_reason_t r) {
 // POST one finished message text to Telegram. True on success.
 static bool postText(const std::string& text) {
   WiFiClientSecure c;
-  c.setInsecure();          // valid cert, no pinning (same policy as SmartRent)
+  c.setCACert(TLS_CA_CERT_PEM);   // validated against the pinned roots (ca_cert.h)
   c.setTimeout(8000);
   HTTPClient http;
   String url = String("https://api.telegram.org/bot") + TG_BOT_TOKEN + "/sendMessage";

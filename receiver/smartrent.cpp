@@ -1,4 +1,5 @@
 #include "smartrent.h"
+#include "ca_cert.h"
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -51,10 +52,26 @@ static time_t parseJwtExp(const String& jwt) {
   return (time_t)strtoll(p + 6, nullptr, 10);
 }
 
+// Server-derived token fields are spliced straight into an Authorization
+// header and a JSON body. They are attacker-influenced the moment TLS ever
+// fails open, so refuse anything outside the JWT/base62 alphabet: no CR/LF
+// header injection, no quote/backslash escape-out of the JSON string.
+static bool isTokenSafe(const String& s) {
+  if (s.isEmpty() || s.length() > 4096) return false;
+  for (size_t i = 0; i < s.length(); i++) {
+    char ch = s[i];
+    if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+          (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-'))
+      return false;
+  }
+  return true;
+}
+
 // One attempt of SmartRent's 2FA step: tfa_api_token + a TOTP code -> token.
 static String tfaAttempt(const String& tfaApiToken, const String& code, int* statusOut) {
+  if (!isTokenSafe(tfaApiToken)) { *statusOut = -1; return ""; }
   HTTPClient http;
-  WiFiClientSecure c; c.setInsecure();
+  WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
   if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions/tfa")) { *statusOut = -1; return ""; }
   srCommonHeaders(http);
   int status = http.POST(String("{\"tfa_api_token\":\"") + tfaApiToken + "\",\"token\":\"" + code + "\"}");
@@ -89,6 +106,12 @@ static int patchUnlock() {
   bool warm = srNet.connected();
   if (!warm) smartrentPrewarm();          // fall back to a cold handshake if it wasn't warmed
   if (!srNet.connected()) return -1;
+  // The token is server-derived; only well-formed JWT characters may reach
+  // the Authorization header (see isTokenSafe).
+  if (!isTokenSafe(srToken)) {
+    Serial.println("[unlock] cached token rejected by charset check");
+    return -1;
+  }
   if (warm) mUnlockWarm++; else mUnlockCold++;
 
   unsigned long a = millis();
@@ -119,15 +142,15 @@ static int patchUnlock() {
   return code;
 }
 
-// One-time init: allow TLS to the SmartRent host without cert pinning.
+// One-time init: trust anchors for SmartRent TLS (see ca_cert.h).
 void smartrentBegin() {
-  srNet.setInsecure();   // SmartRent TLS without cert pinning
+  srNet.setCACert(TLS_CA_CERT_PEM);
 }
 
 // Log in (handling 2FA) and cache the access token and its expiry. True on success.
 bool smartrentLogin() {
   mLogins++;
-  WiFiClientSecure c; c.setInsecure();
+  WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
   HTTPClient http;
   if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions")) { mSessionsStatus = -1; return false; }
   srCommonHeaders(http);
