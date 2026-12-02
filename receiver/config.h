@@ -10,13 +10,24 @@
 // SmartRent sits behind Cloudflare, which 1010-bans non-browser User-Agents.
 // Present as Safari so requests aren't blocked.
 #define SR_USER_AGENT  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
-// SmartRent access tokens are short-lived (TTL 900 s), so a refresh is due
-// every ~14 min. If logins fail (Cloudflare throttle, transient 5xx), retry
-// with exponential backoff instead of hammering the endpoint: 30, 60, 120,
-// 240, 480, 900, 900, ... seconds after `failStreak` consecutive failures.
-// Repeated fast retries deepen Cloudflare's block and burn heap on TLS
-// handshakes; backing off lets temporary bans expire.
-#define TOKEN_REFRESH_MARGIN 60    // refresh the access token this many seconds before it expires
+// The resident API has no token-refresh endpoint (the reference homebridge
+// client re-logins the same way), so every refresh is a full password+TOTP
+// login. Cloudflare throttles the auth endpoints now and then: the 2FA POST
+// stalls past HTTPClient's 5 s default and returns a connection-level error
+// (e.g. -11 read timeout). Allow 15 s and retry the POST itself on any
+// negative status - each attempt uses a fresh TLS connection, so one stalled
+// hop no longer fails the whole login (and one failed login no longer takes
+// the door down - see TOKEN_REFRESH_MARGIN).
+#define SR_HTTP_TIMEOUT_MS   15000  // per-request read/connect timeout for auth POSTs
+#define SR_TRANSPORT_RETRIES 3      // total attempts per auth POST on negative status
+// SmartRent access tokens are short-lived (TTL 900 s). The refresh margin is
+// how far ahead of expiry we start trying, so it must cover the cumulative
+// backoff (30+60+120+240 s): throttled logins then fail and retry *while the
+// cached token is still valid*, and an unlock only 401s if every attempt in
+// that whole window fails. Jitter spreads the refresh time per token so
+// reboots and refresh cycles never align.
+#define TOKEN_REFRESH_MARGIN 240   // s: start refreshing this many seconds before expiry
+#define TOKEN_REFRESH_JITTER 60    // s: randomized extra lead time per token
 #define TOKEN_BACKOFF_BASE   30    // s: first retry delay after a failed login
 #define TOKEN_BACKOFF_MAX    900   // s: retry delay ceiling
 inline unsigned long tokenBackoffMs(uint32_t failStreak) {

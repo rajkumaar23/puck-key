@@ -34,7 +34,12 @@ unlock the door. Typical press-to-unlock is well under a couple of seconds.
 - **Receiver → SmartRent (HTTPS).** The receiver logs in to SmartRent (handling
   TOTP 2FA), keeps the access token refreshed ahead of expiry, and holds a
   **pre-warmed TLS socket** so the unlock is just the request (~200 ms) rather
-  than a fresh handshake.
+  than a fresh handshake. SmartRent's resident API has no token-refresh
+  endpoint, so each refresh is a full login: the login/2FA POSTs use a 15 s
+  timeout and auto-retry connection-level failures (Cloudflare occasionally
+  stalls them past HTTPClient's 5 s default as a `-11` read timeout), and
+  refreshing starts 4–5 minutes (plus per-token jitter) before expiry so the
+  exponential-backoff retries happen while the old token is still valid.
 - **Uptime heartbeat (optional).** The receiver can push a liveness ping to an
   [Uptime Kuma](https://github.com/louislam/uptime-kuma) monitor.
 - **Telegram failure alerts (optional).** Anything the receiver notices —

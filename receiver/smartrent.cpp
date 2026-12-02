@@ -68,15 +68,26 @@ static bool isTokenSafe(const String& s) {
 }
 
 // One attempt of SmartRent's 2FA step: tfa_api_token + a TOTP code -> token.
+// A negative status is a connection-level failure (Cloudflare stall -> -11
+// read timeout); retry the POST on a fresh TLS connection before giving up,
+// so one slow hop does not burn the whole token-validity window.
 static String tfaAttempt(const String& tfaApiToken, const String& code, int* statusOut) {
   if (!isTokenSafe(tfaApiToken)) { *statusOut = -1; return ""; }
-  HTTPClient http;
-  WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
-  if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions/tfa")) { *statusOut = -1; return ""; }
-  srCommonHeaders(http);
-  int status = http.POST(String("{\"tfa_api_token\":\"") + tfaApiToken + "\",\"token\":\"" + code + "\"}");
-  String tok = (status == 200 || status == 201) ? extractStr(http.getString(), "access_token") : "";
-  http.end();
+  String tok = "";
+  int status = -1;
+  for (int attempt = 1; attempt <= SR_TRANSPORT_RETRIES; attempt++) {
+    HTTPClient http;
+    WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
+    if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions/tfa")) { *statusOut = -1; return ""; }
+    srCommonHeaders(http);
+    http.setTimeout(SR_HTTP_TIMEOUT_MS);
+    status = http.POST(String("{\"tfa_api_token\":\"") + tfaApiToken + "\",\"token\":\"" + code + "\"}");
+    if (status == 200 || status == 201) tok = extractStr(http.getString(), "access_token");
+    http.end();
+    if (status >= 0 || attempt == SR_TRANSPORT_RETRIES) break;
+    Serial.printf("[auth] tfa transport error %d, retrying (%d/%d)\n", status, attempt + 1, SR_TRANSPORT_RETRIES);
+    delay(750);
+  }
   *statusOut = status;
   return tok;
 }
@@ -150,13 +161,24 @@ void smartrentBegin() {
 // Log in (handling 2FA) and cache the access token and its expiry. True on success.
 bool smartrentLogin() {
   mLogins++;
-  WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
-  HTTPClient http;
-  if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions")) { mSessionsStatus = -1; return false; }
-  srCommonHeaders(http);
-  int code = http.POST(String("{\"email\":\"") + SR_EMAIL + "\",\"password\":\"" + SR_PASS + "\"}");
-  String body = (code == 200 || code == 201) ? http.getString() : "";
-  http.end();
+  int code = -1;
+  String body = "";
+  // Same transport-retry policy as the 2FA step: a negative status (TLS stall,
+  // -11 read timeout) gets retried on a fresh connection before the whole
+  // login counts as failed.
+  for (int attempt = 1; attempt <= SR_TRANSPORT_RETRIES; attempt++) {
+    WiFiClientSecure c; c.setCACert(TLS_CA_CERT_PEM);
+    HTTPClient http;
+    if (!http.begin(c, String(SR_BASE_URL) + "/authentication/sessions")) { mSessionsStatus = -1; return false; }
+    srCommonHeaders(http);
+    http.setTimeout(SR_HTTP_TIMEOUT_MS);
+    code = http.POST(String("{\"email\":\"") + SR_EMAIL + "\",\"password\":\"" + SR_PASS + "\"}");
+    body = (code == 200 || code == 201) ? http.getString() : "";
+    http.end();
+    if (code >= 0 || attempt == SR_TRANSPORT_RETRIES) break;
+    Serial.printf("[auth] sessions transport error %d, retrying (%d/%d)\n", code, attempt + 1, SR_TRANSPORT_RETRIES);
+    delay(750);
+  }
   mSessionsStatus = code;
   Serial.printf("[auth] sessions -> HTTP %d\n", code);
 
@@ -234,8 +256,11 @@ void smartrentMaintainToken() {
   static unsigned long lastAttempt = 0;
   time_t now = time(nullptr);
   if (now < 1000000000) return;                                   // wait for NTP to set the clock
+  // Deterministic per-token jitter: the expiry changes with every login, so
+  // refresh times never align across reboots without needing an RNG.
+  uint8_t jitter = (uint8_t)(srTokenExp % (TOKEN_REFRESH_JITTER + 1));
   bool needs = (srToken == "") ||
-               (srTokenExp > 0 && now >= srTokenExp - TOKEN_REFRESH_MARGIN);
+               (srTokenExp > 0 && now >= srTokenExp - (TOKEN_REFRESH_MARGIN + jitter));
   if (!needs) return;
   if (lastAttempt && millis() - lastAttempt < tokenBackoffMs(srFailStreak)) return;
   lastAttempt = millis();
