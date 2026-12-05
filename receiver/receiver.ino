@@ -49,12 +49,48 @@ void stamp(const char* label) {
 }
 
 #ifdef HEARTBEAT_URL
-// Push a liveness heartbeat to Uptime Kuma. Plain HTTP (no TLS), so it doesn't
-// touch the warm SmartRent socket. Optional: undefine HEARTBEAT_URL to disable.
+// Push a liveness heartbeat to a generic HTTP endpoint: Uptime Kuma push URLs
+// (GET .../api/push/<token>?status=up...), Gatus (GET .../api/v1/endpoints/
+// <key>/healthz?status=healthy with `push: true` on the endpoint), or any
+// service needing a POST and/or custom headers - all selected in secrets.h
+// (HEARTBEAT_METHOD / HEARTBEAT_HEADERS / HEARTBEAT_BODY), no code changes.
+// Plain HTTP only (no TLS), so it never touches the warm SmartRent socket.
+// Optional: undefine HEARTBEAT_URL to disable.
 void sendHeartbeat() {
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
-  int code = http.begin(c, HEARTBEAT_URL) ? http.GET() : -1;
+  if (!http.begin(c, HEARTBEAT_URL)) {
+    Serial.println("[uptime] push begin failed");
+    return;
+  }
+#ifdef HEARTBEAT_HEADERS
+  // One config string, headers newline-separated: "X-Api-Key: abc\nX-Env: prod".
+  // Empty or malformed (no colon) lines are skipped.
+  String hdrs = HEARTBEAT_HEADERS;
+  for (size_t start = 0; start < hdrs.length(); ) {
+    int nl = hdrs.indexOf('\n', (int)start);
+    if (nl < 0) nl = (int)hdrs.length();
+    String h = hdrs.substring((int)start, nl);
+    h.trim();
+    int colon = h.indexOf(':');
+    if (colon > 0) http.addHeader(h.substring(0, colon), h.substring(colon + 1));
+    start = (size_t)nl + 1;
+  }
+#endif
+  int code;
+#ifdef HEARTBEAT_METHOD
+  if (String(HEARTBEAT_METHOD) == "POST") {
+#ifdef HEARTBEAT_BODY
+    code = http.POST(HEARTBEAT_BODY);
+#else
+    code = http.POST("");
+#endif
+  } else {
+    code = http.GET();
+  }
+#else
+  code = http.GET();   // Uptime Kuma push URL default
+#endif
   http.end();
   Serial.printf("[uptime] push -> HTTP %d\n", code);
 }

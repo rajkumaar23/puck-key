@@ -41,7 +41,11 @@ unlock the door. Typical press-to-unlock is well under a couple of seconds.
   refreshing starts 4–5 minutes (plus per-token jitter) before expiry so the
   exponential-backoff retries happen while the old token is still valid.
 - **Uptime heartbeat (optional).** The receiver can push a liveness ping to an
-  [Uptime Kuma](https://github.com/louislam/uptime-kuma) monitor.
+  [Uptime Kuma](https://github.com/louislam/uptime-kuma) monitor, a
+  [Gatus](https://gatus.io) push endpoint, or any generic HTTP target — the
+  method, headers, and body are all set in `secrets.h` (`HEARTBEAT_METHOD` /
+  `HEARTBEAT_HEADERS` / `HEARTBEAT_BODY`), so switching monitors is a
+  config-only change.
 - **Telegram failure alerts (optional).** Anything the receiver notices —
   reboot/crash (with reset reason), WiFi loss/recovery, NTP clock failure,
   SmartRent login/token-refresh failure, unlock failure, fob auth rejection,
@@ -75,6 +79,8 @@ without one just won't show LED status.
      alerts on any failure (create a bot via @BotFather; send it one message
      and read your chat id from `getUpdates`). Empty token = disabled.
    - `HEARTBEAT_URL`: optional — comment it out to disable the heartbeat.
+     Optional `HEARTBEAT_METHOD` / `HEARTBEAT_HEADERS` / `HEARTBEAT_BODY` make
+     it a generic HTTP push (e.g. a Gatus `.../healthz?status=healthy` URL).
 3. Flash `receiver/`. Note the `BLE address:` it prints on boot — the fob needs it.
 
 ### Fob (Puck.js)
