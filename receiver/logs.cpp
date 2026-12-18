@@ -21,6 +21,9 @@
 
 #include "logs.h"
 #include "config.h"
+#include "secrets.h"    // LOG_URL (optional; #ifdef'd) — MUST come before the
+                        // #ifdef below or the implementation compiles to stubs
+                        // (same reason metrics.cpp includes it).
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <esp_system.h>
