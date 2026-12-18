@@ -55,3 +55,6 @@ inline unsigned long tokenBackoffMs(uint32_t failStreak) {
 
 // ---- Prometheus metrics (see metrics.cpp) --------------------------------------
 #define METRICS_INTERVAL 60000  // ms between metric pushes to the Pushgateway
+
+// ---- Loki log push (see logs.cpp) ----------------------------------------------
+#define LOG_INTERVAL 30000  // ms between log batch pushes to Loki

@@ -10,6 +10,7 @@
 #include "crypto.h"
 #include "notify.h"
 #include "metrics.h"
+#include "logs.h"
 
 static String srToken = "";
 static time_t srTokenExp = 0;    // epoch seconds when the current access token expires
@@ -85,7 +86,7 @@ static String tfaAttempt(const String& tfaApiToken, const String& code, int* sta
     if (status == 200 || status == 201) tok = extractStr(http.getString(), "access_token");
     http.end();
     if (status >= 0 || attempt == SR_TRANSPORT_RETRIES) break;
-    Serial.printf("[auth] tfa transport error %d, retrying (%d/%d)\n", status, attempt + 1, SR_TRANSPORT_RETRIES);
+    LOGF("[auth] tfa transport error %d, retrying (%d/%d)\n", status, attempt + 1, SR_TRANSPORT_RETRIES);
     delay(750);
   }
   *statusOut = status;
@@ -98,15 +99,15 @@ static String completeTfa(const String& tfaApiToken) {
   const int offsets[] = TOTP_RETRY_OFFSETS;
   time_t now = time(nullptr);
   String code = totpAt(SR_TFA_SECRET, now);
-  if (code == "") { mTfaStatus = -1; Serial.println("[auth] TOTP generation failed (bad seed or clock)"); return ""; }
-  Serial.printf("[auth] TOTP generated (%d digits)  clock=%ld\n", code.length(), (long)now);
+  if (code == "") { mTfaStatus = -1; LOGN("[auth] TOTP generation failed (bad seed or clock)"); return ""; }
+  LOGF("[auth] TOTP generated (%d digits)  clock=%ld\n", code.length(), (long)now);
   int status = -1;
   String tok = tfaAttempt(tfaApiToken, code, &status);
-  Serial.printf("[auth] tfa -> HTTP %d  token=%s\n", status, tok == "" ? "MISSING" : "ok");
+  LOGF("[auth] tfa -> HTTP %d  token=%s\n", status, tok == "" ? "MISSING" : "ok");
   for (size_t i = 0; tok == "" && status == 401 && i < sizeof(offsets) / sizeof(offsets[0]); i++) {
-    Serial.printf("[auth] tfa retry at %+d s clock offset (drift guard)\n", offsets[i]);
+    LOGF("[auth] tfa retry at %+d s clock offset (drift guard)\n", offsets[i]);
     tok = tfaAttempt(tfaApiToken, totpAt(SR_TFA_SECRET, now + offsets[i]), &status);
-    Serial.printf("[auth] tfa -> HTTP %d  token=%s\n", status, tok == "" ? "MISSING" : "ok");
+    LOGF("[auth] tfa -> HTTP %d  token=%s\n", status, tok == "" ? "MISSING" : "ok");
   }
   mTfaStatus = status;
   return tok;
@@ -120,7 +121,7 @@ static int patchUnlock() {
   // The token is server-derived; only well-formed JWT characters may reach
   // the Authorization header (see isTokenSafe).
   if (!isTokenSafe(srToken)) {
-    Serial.println("[unlock] cached token rejected by charset check");
+    LOGN("[unlock] cached token rejected by charset check");
     return -1;
   }
   if (warm) mUnlockWarm++; else mUnlockCold++;
@@ -149,7 +150,7 @@ static int patchUnlock() {
   if (sp > 0) code = line.substring(sp + 1, sp + 4).toInt();
   srNet.stop();
   mUnlockLastMs = millis() - a;
-  Serial.printf("[unlock] PATCH over %s socket -> %lu ms\n", warm ? "warm" : "cold", millis() - a);
+  LOGF("[unlock] PATCH over %s socket -> %lu ms\n", warm ? "warm" : "cold", millis() - a);
   return code;
 }
 
@@ -176,16 +177,16 @@ bool smartrentLogin() {
     body = (code == 200 || code == 201) ? http.getString() : "";
     http.end();
     if (code >= 0 || attempt == SR_TRANSPORT_RETRIES) break;
-    Serial.printf("[auth] sessions transport error %d, retrying (%d/%d)\n", code, attempt + 1, SR_TRANSPORT_RETRIES);
+    LOGF("[auth] sessions transport error %d, retrying (%d/%d)\n", code, attempt + 1, SR_TRANSPORT_RETRIES);
     delay(750);
   }
   mSessionsStatus = code;
-  Serial.printf("[auth] sessions -> HTTP %d\n", code);
+  LOGF("[auth] sessions -> HTTP %d\n", code);
 
   srToken = extractStr(body, "access_token");           // no 2FA -> token straight away
   if (srToken == "") {                                   // 2FA enabled -> finish with a TOTP code
     String tfa = extractStr(body, "tfa_api_token");
-    Serial.printf("[auth] tfa_api_token %s\n", tfa == "" ? "MISSING" : "received");
+    LOGF("[auth] tfa_api_token %s\n", tfa == "" ? "MISSING" : "received");
     if (tfa != "") srToken = completeTfa(tfa);
   }
   srTokenExp = (srToken != "") ? parseJwtExp(srToken) : 0;
@@ -221,10 +222,10 @@ void smartrentPrewarm() {
   unsigned long t0 = millis();
   if (srNet.connect(SR_HOST, 443)) {
     mTlsWarms++; mTlsLastMs = millis() - t0;
-    Serial.printf("[tls] warmed (%lu ms)\n", millis() - t0);
+    LOGF("[tls] warmed (%lu ms)\n", millis() - t0);
   } else {
     mTlsFails++;
-    Serial.printf("[tls] warm failed (%lu ms)\n", millis() - t0);
+    LOGF("[tls] warm failed (%lu ms)\n", millis() - t0);
   }
 }
 
@@ -241,7 +242,7 @@ int smartrentUnlock() {
   int code = patchUnlock();
   mUnlockTotal++;
   if (code == 401) {                 // token expired mid-flight -> refresh and retry once
-    Serial.println("[unlock] token expired - refreshing");
+    LOGN("[unlock] token expired - refreshing");
     if (smartrentLogin()) code = patchUnlock();
   }
   if (code == 200) mUnlockOk++; else mUnlockFail++;
@@ -264,15 +265,15 @@ void smartrentMaintainToken() {
   if (!needs) return;
   if (lastAttempt && millis() - lastAttempt < tokenBackoffMs(srFailStreak)) return;
   lastAttempt = millis();
-  Serial.printf("[token] refreshing (free heap=%u, next retry in %lu s if this fails)\n",
+  LOGF("[token] refreshing (free heap=%u, next retry in %lu s if this fails)\n",
                 ESP.getFreeHeap(), tokenBackoffMs(srFailStreak + 1) / 1000UL);
   srNet.stop();   // free the warm socket's TLS memory so the login handshake has room
   if (smartrentLogin()) {
-    Serial.printf("[token] refreshed, valid for %ld s\n", (long)(srTokenExp - now));
+    LOGF("[token] refreshed, valid for %ld s\n", (long)(srTokenExp - now));
   } else {
     srFailStreak++;
     mBackoffS = tokenBackoffMs(srFailStreak) / 1000UL;
-    Serial.printf("[token] refresh FAILED (backing off %lu s)\n", (unsigned long)mBackoffS);
+    LOGF("[token] refresh FAILED (backing off %lu s)\n", (unsigned long)mBackoffS);
     notifyAlert("login", "SmartRent login failing",
                 (String("token expired and refresh keeps failing - unlocks will 401 until fixed (") +
                  smartrentDiag().c_str() + ")").c_str(), 15);

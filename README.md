@@ -51,6 +51,13 @@ unlock the door. Typical press-to-unlock is well under a couple of seconds.
   SmartRent login/token-refresh failure, unlock failure, fob auth rejection,
   or dangerously low free heap — is pushed to a Telegram bot, rate-limited per
   category, with a "recovered" message when it clears.
+- **Loki log push (optional).** Every log line the receiver prints (auth and
+  unlock events, SmartRent HTTP statuses, token refreshes, session timings) is
+  buffered and POSTed in batches to a [Loki](https://grafana.com/loki/)
+  endpoint over plain HTTP, so the logs are queryable in Grafana with LogQL
+  (`{job="puck-key"}`) next to the Pushgateway metrics. Set `LOG_URL` in
+  `secrets.h`; comment it out to disable (the log calls then compile down to
+  plain Serial prints, zero overhead).
 
 ## Setup
 
@@ -81,6 +88,8 @@ without one just won't show LED status.
    - `HEARTBEAT_URL`: optional — comment it out to disable the heartbeat.
      Optional `HEARTBEAT_METHOD` / `HEARTBEAT_HEADERS` / `HEARTBEAT_BODY` make
      it a generic HTTP push (e.g. a Gatus `.../healthz?status=healthy` URL).
+   - `LOG_URL`: optional — a Loki `/loki/api/v1/push` endpoint (plain HTTP,
+     LAN IP:port) for batched log shipping; comment it out to disable.
 3. Flash `receiver/`. Note the `BLE address:` it prints on boot — the fob needs it.
 
 ### Fob (Puck.js)

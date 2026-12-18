@@ -28,6 +28,7 @@
 #include <HTTPClient.h>
 #include <time.h>
 #include "esp_system.h"   // esp_reset_reason()
+#include "logs.h"
 
 // Credentials from secrets.h. Build still works if you omit either one:
 // empty token == alerts disabled (announced once on the console).
@@ -45,9 +46,9 @@ static void tgAnnounce() {
   if (done) return;
   done = true;
   if (TG_BOT_TOKEN[0] && TG_CHAT_ID[0]) {
-    Serial.println("[notify] Telegram alerts enabled");
+    LOGN("[notify] Telegram alerts enabled");
   } else {
-    Serial.println("[notify] Telegram alerts DISABLED - set TG_BOT_TOKEN / TG_CHAT_ID in secrets.h");
+    LOGN("[notify] Telegram alerts DISABLED - set TG_BOT_TOKEN / TG_CHAT_ID in secrets.h");
   }
 }
 
@@ -107,14 +108,14 @@ static bool postText(const std::string& text) {
                 "\",\"disable_web_page_preview\":true}";
   int code = http.POST(body);
   http.end();
-  Serial.printf("[notify] telegram -> HTTP %d\n", code);
+  LOGF("[notify] telegram -> HTTP %d\n", code);
   return code == 200;
 }
 
 // Build the message, then deliver it (or queue it if undeliverable).
 static bool tgSend(const char* emoji, const char* title, const char* detail) {
   if (TG_BOT_TOKEN[0] == 0) {
-    Serial.printf("[notify] disabled: %s %s\n", title, detail ? detail : "");
+    LOGF("[notify] disabled: %s %s\n", title, detail ? detail : "");
     return false;
   }
   std::string text = ncore::msgText(emoji, title, detail, (uint64_t)time(nullptr));
