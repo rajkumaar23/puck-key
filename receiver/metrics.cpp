@@ -11,6 +11,7 @@
 #include "metrics.h"
 #include "config.h"
 #include "secrets.h"    // PUSHGATEWAY_URL (optional; #ifdef'd)
+#include "logs.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -78,11 +79,11 @@ void metricsPush() {
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
   String url = String(PUSHGATEWAY_URL) + "/metrics/job/puck-key/instance/qt-py-esp32";
-  if (!http.begin(c, url)) { http.end(); Serial.println("[metrics] push skipped (http begin)"); return; }
+  if (!http.begin(c, url)) { http.end(); LOGN("[metrics] push skipped (http begin)"); return; }
   http.addHeader("Content-Type", "text/plain; version=0.0.4");
   int code = http.POST(b);
   http.end();
-  Serial.printf("[metrics] push -> HTTP %d (%u B, heap=%u)\n", code, b.length(), ESP.getFreeHeap());
+  LOGF("[metrics] push -> HTTP %d (%u B, heap=%u)\n", code, b.length(), ESP.getFreeHeap());
 }
 
 #else

@@ -23,6 +23,7 @@
 #include "ble_auth.h"
 #include "notify.h"
 #include "metrics.h"
+#include "logs.h"
 
 Adafruit_NeoPixel pixel(1, PIN_NEOPIXEL, NEO_GRB + NEO_KHZ800);
 // Drive the on-board NeoPixel to a solid color (status indicator).
@@ -45,7 +46,7 @@ bool staleKicked = false;              // one stale-watchdog count/log per conne
 
 // Log a labelled timestamp relative to the start of the current fob session.
 void stamp(const char* label) {
-  Serial.printf("[+%5lu ms] %s\n", millis() - tConnect, label);
+  LOGF("[+%5lu ms] %s\n", millis() - tConnect, label);
 }
 
 #ifdef HEARTBEAT_URL
@@ -60,7 +61,7 @@ void sendHeartbeat() {
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
   if (!http.begin(c, HEARTBEAT_URL)) {
-    Serial.println("[uptime] push begin failed");
+    LOGN("[uptime] push begin failed");
     return;
   }
 #ifdef HEARTBEAT_HEADERS
@@ -92,7 +93,7 @@ void sendHeartbeat() {
   code = http.GET();   // Uptime Kuma push URL default
 #endif
   http.end();
-  Serial.printf("[uptime] push -> HTTP %d\n", code);
+  LOGF("[uptime] push -> HTTP %d\n", code);
 }
 #endif
 
@@ -100,22 +101,22 @@ void sendHeartbeat() {
 // once a fob has authenticated, so it never blocks the BLE callbacks.
 void performUnlock() {
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi down"); LED_FAIL();
+    LOGN("WiFi down"); LED_FAIL();
     notifyAlert("wifi", "unlock request blocked: WiFi down", nullptr, 2);
     return;
   }
   int code = smartrentUnlock();
   unsigned long spanMs = millis() - tConnect;   // connected -> PATCH settled
   uint32_t statSnap = mClickToConnectMs;        // one consistent read: GATT task may reset it mid-PATCH
-  Serial.printf("[+%5lu ms] smartrent PATCH -> HTTP %d\n", spanMs, code);
+  LOGF("[+%5lu ms] smartrent PATCH -> HTTP %d\n", spanMs, code);
   if (code == 200) {
     if (statSnap != 0xFFFF) {                   // fob-reported click->connected + our span
       uint32_t e2e = (uint32_t)spanMs + statSnap;
       mE2eLastMs = e2e;
       if (e2e > mE2eMaxMs) mE2eMaxMs = e2e;
-      Serial.printf("[+%5lu ms] e2e (fob click -> API 200: %lu + %u)\n", e2e, spanMs, (unsigned)statSnap);
+      LOGF("[+%5lu ms] e2e (fob click -> API 200: %lu + %u)\n", e2e, spanMs, (unsigned)statSnap);
     } else {
-      Serial.println("e2e: fob sent no STAT (click->connected unknown)");
+      LOGN("e2e: fob sent no STAT (click->connected unknown)");
     }
     LED_SUCCESS();
     notifyRecovered("unlock", "unlock OK (recovered)");
@@ -141,7 +142,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     staleKicked = false;
     mClickToConnectMs = 0xFFFF;       // fresh session: fob must re-report its click delta
     mBleSessions++;
-    tConnect = millis(); Serial.println("---- fob session ----"); stamp("connected"); LED_CONNECTED();
+    tConnect = millis(); LOGN("---- fob session ----"); stamp("connected"); LED_CONNECTED();
   }
   // The fob (or the stale-link watchdog) dropped the connection: drop any
   // outstanding challenge and re-arm advertising.
@@ -218,7 +219,7 @@ void setup() {
   if (WiFi.status() != WL_CONNECTED) {
     // No uplink: keep retrying from loop() and alert; the BLE server is still
     // brought up so a fob press gives immediate local (LED) feedback.
-    Serial.println(" - NOT connected, will keep retrying from loop()");
+    LOGN(" - NOT connected, will keep retrying from loop()");
     notifyAlert("wifi", "WiFi not connected at boot",
                 "retrying; receiver usable only when back online", 2);
   } else {
@@ -235,9 +236,9 @@ void setup() {
 
   smartrentLogin();   // grab a token now so the first press is already fast
   if (smartrentHasToken()) {
-    Serial.println("SmartRent token ready");
+    LOGN("SmartRent token ready");
   } else {
-    Serial.println("SmartRent login FAILED");
+    LOGN("SmartRent login FAILED");
     notifyAlert("login", "SmartRent login failed at boot",
                 (String("credentials, TFA seed, or Cloudflare block? unlocks will stay broken (") +
                  smartrentDiag().c_str() + ")").c_str(), 15);
@@ -263,7 +264,7 @@ void setup() {
   adv->setMinInterval(32); adv->setMaxInterval(48);   // 20-30 ms (units of 0.625 ms) -> faster connect
   adv->start();
   Serial.print("BLE address: "); Serial.println(NimBLEDevice::getAddress().toString().c_str());
-  Serial.println("Advertising - ready");
+  LOGN("Advertising - ready");
 }
 
 // Track whether the wifi failure alert has fired this boot so we can send a
@@ -334,6 +335,19 @@ void loop() {
   }
 #endif
 
+#ifdef LOG_URL
+  // Push batched log lines to Loki so they are queryable in Grafana next to
+  // the metrics. Skipped while a fob session is active (HTTP must not race
+  // the unlock path): lines keep buffering in the ring and flush on the next
+  // idle tick.
+  static unsigned long lastLogs = 0;
+  if (!clientConnected && WiFi.status() == WL_CONNECTED &&
+      (lastLogs == 0 || millis() - lastLogs > LOG_INTERVAL)) {
+    lastLogs = millis();
+    logsFlush();
+  }
+#endif
+
   static unsigned long lastBeat = 0;
   if (millis() - lastBeat > 3000) {
     lastBeat = millis();
@@ -344,7 +358,7 @@ void loop() {
     if (!staleKicked) {                // one count + log per connection, not per loop pass
       staleKicked = true;
       mStaleKicks++;
-      Serial.println("stale connection - forcing disconnect");
+      LOGN("stale connection - forcing disconnect");
     }
     NimBLEDevice::getServer()->disconnect(connHandle);           // fires onDisconnect -> re-advertise
   }
