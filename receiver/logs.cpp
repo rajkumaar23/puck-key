@@ -67,12 +67,21 @@ void logsPrintf(const char* fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
-  append((uint32_t)time(nullptr), buf);
+  time_t ts = time(nullptr);
+  // Clock not synced yet (lines logged before NTP in setup()): Serial only.
+  // Loki rejects entries older than reject_old_samples_max_age with a 400 that
+  // drops the WHOLE batch, so a single epoch-1970 boot line would poison every
+  // line buffered alongside it. 1000000000 = 2001-09-09, the same "is the clock
+  // set" threshold setup() and metrics.cpp use.
+  if (ts < 1000000000) return;
+  append((uint32_t)ts, buf);
 }
 
 void logsLine(const char* s) {
   if (!s) return;
-  append((uint32_t)time(nullptr), s);
+  time_t ts = time(nullptr);
+  if (ts < 1000000000) return;   // unsynced clock: see logsPrintf above
+  append((uint32_t)ts, s);
 }
 
 void logsLine(const String& s) { logsLine(s.c_str()); }
