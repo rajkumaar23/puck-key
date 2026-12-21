@@ -20,6 +20,7 @@ extern volatile uint32_t mUnlockWarm, mUnlockCold;   // PATCH over warm vs cold 
 extern volatile uint32_t mUnlockLastMs;              // duration of the last PATCH
 extern volatile uint32_t mE2eLastMs, mE2eMaxMs;      // click->unlock (fob delta + receiver span)
 extern volatile uint32_t mClickToConnectMs;          // last fob-reported click->connected (0xFFFF = none)
+extern volatile uint32_t mFobBatteryPercent;          // last fob-reported battery % (255 = never reported)
 
 // ---- Login / token (smartrent.cpp) ----------------------------------------------
 extern volatile uint32_t mLogins, mLoginFails;

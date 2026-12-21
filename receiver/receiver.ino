@@ -187,15 +187,26 @@ class RespCallbacks : public NimBLECharacteristicCallbacks {
     }
   }
 };
-// GATT callback for the latency characteristic: the fob reports (uint16 LE,
-// milliseconds) from its button press to GAP-connected. Written BEFORE RESP so
-// it is always in place when performUnlock() composes the e2e number.
+// GATT callback for the latency/battery characteristic: the fob reports
+// (uint16 LE click->connected ms[, optional battery % byte]). Written BEFORE
+// RESP so it is always in place when performUnlock() composes the e2e number.
+// A 2-byte write from an older fob is still accepted (click delta only);
+// battery telemetry is advisory (the characteristic is unauthenticated, so a
+// nearby BLE client could spoof the percentage - it can never affect the lock).
 class StatCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& i) override {
     NimBLEAttValue v = c->getValue();
-    if (v.length() == 2) {
+    if (v.length() == 2 || v.length() == 3) {
       mClickToConnectMs = (uint32_t)(uint8_t)v[0] | ((uint32_t)(uint8_t)v[1] << 8);
-      stamp("stat click->connected received");
+      if (v.length() == 3 && (uint8_t)v[2] <= 100) {
+        mFobBatteryPercent = (uint8_t)v[2];
+        char b[64];
+        snprintf(b, sizeof(b), "stat click->connected received (fob battery %u%%)",
+                 (unsigned)mFobBatteryPercent);
+        stamp(b);
+      } else {
+        stamp("stat click->connected received");
+      }
     }
   }
 };

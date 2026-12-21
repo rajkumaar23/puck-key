@@ -58,6 +58,15 @@ unlock the door. Typical press-to-unlock is well under a couple of seconds.
   (`{job="puck-key"}`) next to the Pushgateway metrics. Set `LOG_URL` in
   `secrets.h`; comment it out to disable (the log calls then compile down to
   plain Serial prints, zero overhead).
+- **Fob battery telemetry (optional, metric push only).** On every press the
+  fob appends its battery percentage (`E.getBattery()`, CR2032-calibrated) to
+  the STAT telemetry characteristic. The receiver exports the last reported
+  value as the `puck_fob_battery_percent` Pushgateway metric (omitted until a
+  press reports one, so the series disappears on reboot instead of showing a
+  sentinel). The Grafana rule `puck-fob-battery-low` fires when it drops to
+  25% or below, routing to the same Telegram contact point as the other
+  puck-key alerts — swap the CR2032 when it fires. Sampling happens only on a
+  button press, so the metric reflects the last press, not a live reading.
 
 ## Setup
 

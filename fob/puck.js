@@ -77,6 +77,14 @@ function unlock() {
     cleanup();
   }, SESSION_TIMEOUT_MS);
   var chalCh = null, respCh = null, statCh = null, resp = null, clickMs = 0;
+  // Battery percent (CR2032-calibrated) sampled at press time. 255 = unknown:
+  // older Puck.js firmware without E.getBattery() just omits it (receiver keeps
+  // the STAT payload's click delta and ignores the battery byte).
+  var battery = 255;
+  try {
+    var b = Math.round(E.getBattery());
+    if (b >= 0 && b <= 100) battery = b;
+  } catch (e) {}
   NRF.connect(DOOR, { minInterval: 7.5, maxInterval: 11.25 }).then(function(g) {
     if (me !== session) {              // retired while connect was in flight: drop the orphan
       try { g.disconnect(); } catch (e) {}
@@ -112,10 +120,12 @@ function unlock() {
     if (chal.length !== CHAL_LEN) throw "bad challenge length";
     resp = new Uint8Array(hmacSha256(SECRET, chal));
     if (resp.length !== RESP_LEN) throw "bad response length";
-    // Latency telemetry first (uint16 LE) so it is in place before the
-    // receiver starts the unlock timer. Telemetry only: never blocks the door.
-    var st = new Uint8Array([clickMs & 0xFF, (clickMs >> 8) & 0xFF]);
-    return statCh ? statCh.writeValue(st).catch(function() {}) : undefined;
+    // Latency + battery telemetry first so it is in place before the receiver
+    // starts the unlock timer. Telemetry only: never blocks the door.
+    // STAT = uint16 LE click->connected ms + optional battery % byte.
+    var st = [clickMs & 0xFF, (clickMs >> 8) & 0xFF];
+    if (battery !== 255) st.push(battery);
+    return statCh ? statCh.writeValue(new Uint8Array(st)).catch(function() {}) : undefined;
   }).then(function() {
     if (me !== session) return Promise.reject("stale session");
     return respCh.writeValue(resp);
