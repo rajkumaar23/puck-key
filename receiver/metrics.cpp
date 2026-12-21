@@ -22,6 +22,7 @@ volatile uint32_t mBleSessions, mBleAuthOk, mBleAuthFail, mBleBadLen, mStaleKick
 volatile int      mLastDiscReason;
 volatile uint32_t mUnlockTotal, mUnlockOk, mUnlockFail, mUnlockWarm, mUnlockCold, mUnlockLastMs;
 volatile uint32_t mE2eLastMs, mE2eMaxMs, mClickToConnectMs = 0xFFFF;
+volatile uint32_t mFobBatteryPercent = 255;   // 255 = never reported (metric omitted)
 volatile uint32_t mLogins, mLoginFails;
 volatile int      mSessionsStatus, mTfaStatus;
 volatile time_t   mLastLoginOk, mTokenExp;
@@ -63,6 +64,10 @@ void metricsPush() {
   line(b, "puck_unlock_last_ms", nullptr, mUnlockLastMs);
   line(b, "puck_unlock_e2e_last_ms", nullptr, mE2eLastMs);
   line(b, "puck_unlock_e2e_max_ms", nullptr, mE2eMaxMs);
+  // Omitted until a fob reports its battery, so Pushgateway POST replaces the
+  // metric group and the series disappears instead of showing a stale sentinel.
+  if (mFobBatteryPercent <= 100)
+    line(b, "puck_fob_battery_percent", nullptr, mFobBatteryPercent);
 
   line(b, "puck_sr_logins_total", nullptr, mLogins);
   line(b, "puck_sr_login_failures_total", nullptr, mLoginFails);
