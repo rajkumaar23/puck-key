@@ -1,5 +1,11 @@
 # puck-key
 
+![ESP32](https://img.shields.io/badge/ESP32-Adafruit%20QT%20Py%20Pico-00979D)
+![Puck.js](https://img.shields.io/badge/Puck.js-Espruino-6f42c1)
+![BLE auth](https://img.shields.io/badge/Auth-BLE%20HMAC%20challenge--response-0082FC)
+![SmartRent](https://img.shields.io/badge/SmartRent-unofficial%20cloud%20API-E85D24)
+[![License MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 A [Puck.js](https://www.puck-js.com/) button that unlocks a
 [SmartRent](https://smartrent.com/) apartment lock. Press the fob → an ESP32
 receiver verifies it over BLE → the ESP32 calls the SmartRent cloud API to
