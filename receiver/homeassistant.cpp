@@ -68,9 +68,10 @@ bool haHasCredential() {
   return ha_core::tokenSafe(HA_TOKEN) && ha_core::entityIdSafe(HA_ENTITY_ID);
 }
 
-// Boot probe: GET http://<HA_SERVER>/api/ answers 200 ({"message":"API
-// running."}) even unauthenticated, so it verifies reachability; the authed
-// unlock path then verifies the token. Keeps the token out of any log line.
+// Boot probe: GET http://<HA_SERVER>/api/ with the Bearer token. HA >= 2026
+// requires auth even on this endpoint (plain unauthenticated GET -> 401), so
+// sending the token here verifies BOTH reachability and the token at boot -
+// a revoked/expired token surfaces immediately instead of on first press.
 bool haCheckReady() {
   if (!haHasCredential()) {
     LOGN("[ha] HA_TOKEN/HA_ENTITY_ID rejected by charset check");
@@ -81,10 +82,12 @@ bool haCheckReady() {
   if (!http.begin(c, String("http://") + HA_SERVER + "/api/")) return false;
   http.setConnectTimeout(HA_CONNECT_TIMEOUT_MS);
   http.setTimeout(HA_HTTP_TIMEOUT_MS);
+  http.addHeader("Authorization", String("Bearer ") + HA_TOKEN);
   int status = http.GET();
   http.end();
   mHaLastStatus = status;
-  LOGF("[ha] boot probe -> HTTP %d\n", status);
+  LOGF("[ha] boot probe -> HTTP %d%s\n", status,
+       (status == 401 || status == 403) ? " (token rejected - recreate the long-lived token)" : "");
   return status == 200;
 }
 
