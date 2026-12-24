@@ -9,6 +9,7 @@
 // "device went silent" signal.
 
 #include "metrics.h"
+#include "smartrent.h"  // PK_BACKEND_HA: SR-only gauges compile out in HA mode
 #include "config.h"
 #include "secrets.h"    // PUSHGATEWAY_URL (optional; #ifdef'd)
 #include "logs.h"
@@ -23,11 +24,13 @@ volatile int      mLastDiscReason;
 volatile uint32_t mUnlockTotal, mUnlockOk, mUnlockFail, mUnlockWarm, mUnlockCold, mUnlockLastMs;
 volatile uint32_t mE2eLastMs, mE2eMaxMs, mClickToConnectMs = 0xFFFF;
 volatile uint32_t mFobBatteryPercent = 255;   // 255 = never reported (metric omitted)
+#ifndef PK_BACKEND_HA
 volatile uint32_t mLogins, mLoginFails;
 volatile int      mSessionsStatus, mTfaStatus;
 volatile time_t   mLastLoginOk, mTokenExp;
 volatile uint32_t mBackoffS;
 volatile uint32_t mTlsWarms, mTlsFails, mTlsLastMs;
+#endif
 
 #ifdef PUSHGATEWAY_URL
 
@@ -59,8 +62,13 @@ void metricsPush() {
 
   line(b, "puck_unlock_total", "result=\"ok\"", mUnlockOk);
   line(b, "puck_unlock_total", "result=\"fail\"", mUnlockFail);
+#ifndef PK_BACKEND_HA
+  // Warm/cold socket split and the SmartRent login/TLS gauges only exist in
+  // SmartRent mode; omitted (not zeroed) in HA mode so Pushgateway replaces
+  // the metric group and the stale series disappear instead of showing zeros.
   line(b, "puck_unlock_socket_total", "state=\"warm\"", mUnlockWarm);
   line(b, "puck_unlock_socket_total", "state=\"cold\"", mUnlockCold);
+#endif
   line(b, "puck_unlock_last_ms", nullptr, mUnlockLastMs);
   line(b, "puck_unlock_e2e_last_ms", nullptr, mE2eLastMs);
   line(b, "puck_unlock_e2e_max_ms", nullptr, mE2eMaxMs);
@@ -69,6 +77,7 @@ void metricsPush() {
   if (mFobBatteryPercent <= 100)
     line(b, "puck_fob_battery_percent", nullptr, mFobBatteryPercent);
 
+#ifndef PK_BACKEND_HA
   line(b, "puck_sr_logins_total", nullptr, mLogins);
   line(b, "puck_sr_login_failures_total", nullptr, mLoginFails);
   line(b, "puck_sr_login_last_sessions_status", nullptr, mSessionsStatus);
@@ -80,6 +89,7 @@ void metricsPush() {
   line(b, "puck_tls_warms_total", nullptr, mTlsWarms);
   line(b, "puck_tls_fails_total", nullptr, mTlsFails);
   line(b, "puck_tls_last_handshake_ms", nullptr, mTlsLastMs);
+#endif
 
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);

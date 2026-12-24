@@ -6,6 +6,7 @@ fob/provision.js
 test/notify_test
 test/boot_state_regression
 test/auth_core_test
+test/ha_core_test
 
 # OS / editor junk
 .DS_Store

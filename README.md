@@ -37,15 +37,25 @@ unlock the door. Typical press-to-unlock is well under a couple of seconds.
   can't be replayed — and nothing depends on either device's clock. The
   receiver advertises anonymously (no name / service UUID) so a passive scan
   can't identify it.
-- **Receiver → SmartRent (HTTPS).** The receiver logs in to SmartRent (handling
-  TOTP 2FA), keeps the access token refreshed ahead of expiry, and holds a
-  **pre-warmed TLS socket** so the unlock is just the request (~200 ms) rather
-  than a fresh handshake. SmartRent's resident API has no token-refresh
-  endpoint, so each refresh is a full login: the login/2FA POSTs use a 15 s
-  timeout and auto-retry connection-level failures (Cloudflare occasionally
-  stalls them past HTTPClient's 5 s default as a `-11` read timeout), and
-  refreshing starts 4–5 minutes (plus per-token jitter) before expiry so the
-  exponential-backoff retries happen while the old token is still valid.
+- **Receiver → unlock backend.** Two backends, chosen at **compile time** in
+  `secrets.h` — only the selected backend's code is in the binary, the other
+  client compiles out entirely:
+  - **SmartRent cloud (default, HTTPS).** The receiver logs in to SmartRent
+    (handling TOTP 2FA), keeps the access token refreshed ahead of expiry, and
+    holds a **pre-warmed TLS socket** so the unlock is just the request
+    (~200 ms) rather than a fresh handshake. SmartRent's resident API has no
+    token-refresh endpoint, so each refresh is a full login: the login/2FA
+    POSTs use a 15 s timeout and auto-retry connection-level failures
+    (Cloudflare occasionally stalls them past HTTPClient's 5 s default as a
+    `-11` read timeout), and refreshing starts 4–5 minutes (plus per-token
+    jitter) before expiry so the exponential-backoff retries happen while the
+    old token is still valid.
+  - **Home Assistant (LAN HTTP).** Define `HA_SERVER`, `HA_TOKEN` (a
+    long-lived access token) and `HA_ENTITY_ID` in `secrets.h`: the receiver
+    sends one `POST /api/services/lock/unlock` and HA's SmartRent integration
+    drives the lock. No SmartRent credentials or token state live on the
+    ESP32, and the unlock rides a sub-millisecond LAN hop instead of a WAN
+    TLS handshake — HA's own cloud call is the same request either way.
 - **Uptime heartbeat (optional).** The receiver can push a liveness ping to an
   [Uptime Kuma](https://github.com/louislam/uptime-kuma) monitor, a
   [Gatus](https://gatus.io) push endpoint, or any generic HTTP target — the
@@ -90,12 +100,18 @@ without one just won't show LED status.
    NeoPixel**.
 2. `cp receiver/secrets.h.example receiver/secrets.h` and fill in your values:
    - WiFi credentials.
-   - SmartRent email/password.
-   - `SR_HUB_ID` from `GET /api/v3/units` → `hub_id`, and `SR_DEVICE_ID` from
-     `GET /api/v3/hubs/<hub>/devices` → your lock's `id`. SmartRent has no official
-     public API; these endpoints are documented in [homebridge-smartrent](https://github.com/BitWise-0x/homebridge-smartrent/blob/main/src/lib/request.ts).
-   - `SR_TFA_SECRET`: the base32 TOTP seed from SmartRent 2FA (leave the
-     placeholder if 2FA is off).
+   - **Unlock backend** (see the compile-time switch in `secrets.h.example`):
+     - **Home Assistant:** define `HA_SERVER` (`host:port`), `HA_TOKEN` (a
+       long-lived access token from your HA profile page) and `HA_ENTITY_ID`
+       (e.g. `lock.front_door_lock`, from Developer Tools → States). Done —
+       the SmartRent block below is then unused and compiles out.
+     - **SmartRent (default):** SmartRent email/password; `SR_HUB_ID` from
+       `GET /api/v3/units` → `hub_id`, and `SR_DEVICE_ID` from
+       `GET /api/v3/hubs/<hub>/devices` → your lock's `id`. SmartRent has no
+       official public API; these endpoints are documented in
+       [homebridge-smartrent](https://github.com/BitWise-0x/homebridge-smartrent/blob/main/src/lib/request.ts).
+       `SR_TFA_SECRET`: the base32 TOTP seed from SmartRent 2FA (leave the
+       placeholder if 2FA is off).
    - `SECRET`: a high-entropy shared secret (also goes on the fob).
    - `TG_BOT_TOKEN` / `TG_CHAT_ID`: optional — set these to get Telegram
      alerts on any failure (create a bot via @BotFather; send it one message

@@ -31,4 +31,12 @@ $CXX $FLAGS -o "$out3" auth_core_test.cpp
 echo "Running ..."
 "$out3"
 
+# 4. Home Assistant unlock backend pure core (body building, input validation,
+#    status classification).
+out4=./ha_core_test
+echo "Building $out4 with $CXX ..."
+$CXX $FLAGS -o "$out4" ha_core_test.cpp
+echo "Running ..."
+"$out4"
+
 echo "ALL TESTS PASSED"
