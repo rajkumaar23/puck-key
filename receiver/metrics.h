@@ -5,6 +5,7 @@
 // be bumped from NimBLE task context and read from loop() without a lock.
 #include <Arduino.h>
 #include <time.h>
+#include "smartrent.h"   // PK_BACKEND_HA
 
 // ---- BLE (receiver.ino callbacks) -------------------------------------------
 extern volatile uint32_t mBleSessions;      // fob connections
@@ -22,7 +23,8 @@ extern volatile uint32_t mE2eLastMs, mE2eMaxMs;      // click->unlock (fob delta
 extern volatile uint32_t mClickToConnectMs;          // last fob-reported click->connected (0xFFFF = none)
 extern volatile uint32_t mFobBatteryPercent;          // last fob-reported battery % (255 = never reported)
 
-// ---- Login / token (smartrent.cpp) ----------------------------------------------
+#ifndef PK_BACKEND_HA
+// ---- Login / token (smartrent.cpp; absent in HA mode) ----------------------
 extern volatile uint32_t mLogins, mLoginFails;
 extern volatile int      mSessionsStatus;   // HTTP code of the last POST /authentication/sessions
 extern volatile int      mTfaStatus;        // HTTP code of the last POST /authentication/sessions/tfa
@@ -30,10 +32,11 @@ extern volatile time_t   mLastLoginOk;      // epoch of the last successful logi
 extern volatile time_t   mTokenExp;         // epoch when the cached token expires
 extern volatile uint32_t mBackoffS;         // current refresh backoff (0 = healthy)
 
-// ---- TLS keep-warm (smartrent.cpp) ------------------------------------------------
+// ---- TLS keep-warm (smartrent.cpp) -----------------------------------------
 extern volatile uint32_t mTlsWarms;         // successful TLS handshakes on the warm socket
 extern volatile uint32_t mTlsFails;         // failed TLS handshakes
 extern volatile uint32_t mTlsLastMs;        // duration of the last handshake
+#endif
 
 // POST the current metric set to PUSHGATEWAY_URL (no-op if not defined).
 void metricsPush();

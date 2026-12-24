@@ -9,7 +9,9 @@
 //   crypto.*    - HMAC / base32 / TOTP helpers
 //   auth_core.* - challenge-response logic (platform-independent, host-tested)
 //   ble_auth.*  - ESP32 glue: TRNG challenge bytes + SECRET
-//   smartrent.* - SmartRent login (+2FA), token refresh, unlock PATCH
+//   smartrent.h - compile-time unlock backend switch:
+//                 smartrent.cpp     - SmartRent login (+2FA), token refresh, unlock PATCH
+//                 homeassistant.cpp - HA REST unlock (SmartRent client fully compiled out)
 //   config.h    - non-secret tunables      secrets.h - your credentials (gitignored)
 
 #include <WiFi.h>
@@ -105,10 +107,10 @@ void performUnlock() {
     notifyAlert("wifi", "unlock request blocked: WiFi down", nullptr, 2);
     return;
   }
-  int code = smartrentUnlock();
-  unsigned long spanMs = millis() - tConnect;   // connected -> PATCH settled
+  int code = backendUnlock();
+  unsigned long spanMs = millis() - tConnect;   // connected -> request settled
   uint32_t statSnap = mClickToConnectMs;        // one consistent read: GATT task may reset it mid-PATCH
-  LOGF("[+%5lu ms] smartrent PATCH -> HTTP %d\n", spanMs, code);
+  LOGF("[+%5lu ms] %s unlock -> HTTP %d\n", spanMs, backendName(), code);
   if (code == 200) {
     if (statSnap != 0xFFFF) {                   // fob-reported click->connected + our span
       uint32_t e2e = (uint32_t)spanMs + statSnap;
@@ -123,9 +125,9 @@ void performUnlock() {
     notifyRecovered("auth", "fob auth OK (recovered)");
   } else {
     LED_FAIL();
-    notifyAlert("unlock", code < 0 ? "unlock failed: TLS socket error"
+    notifyAlert("unlock", code < 0 ? "unlock failed: connection error"
                                    : "unlock failed",
-                code < 0 ? nullptr : ("SmartRent HTTP " + String(code)).c_str(), 15);
+                code < 0 ? nullptr : (String(backendName()) + " HTTP " + String(code)).c_str(), 15);
   }
   delay(800);
   LED_IDLE();
@@ -219,7 +221,7 @@ void setup() {
   pinMode(NEOPIXEL_POWER, OUTPUT); digitalWrite(NEOPIXEL_POWER, HIGH);
 #endif
   pixel.begin(); pixel.setBrightness(40); LED_IDLE();
-  smartrentBegin();
+  unlockBegin();
 
   Serial.printf("WiFi \"%s\" ", WIFI_SSID);
   WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASS);
@@ -237,22 +239,26 @@ void setup() {
     Serial.print(" connected, IP "); Serial.println(WiFi.localIP());
   }
 
-  configTime(0, 0, "pool.ntp.org", "time.nist.gov");   // UTC wall clock for the SmartRent 2FA token
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");   // UTC clock (2FA codes / log stamps)
   Serial.print("Syncing time");
   for (int i = 0; i < 20 && time(nullptr) < 1000000000; i++) { delay(300); Serial.print("."); }
   Serial.println();
   if (time(nullptr) < 1000000000)
+#ifdef PK_BACKEND_HA
+    notifyAlert("ntp", "NTP clock not synced",
+                "Loki log timestamps and alert timing need the clock", 60);
+#else
     notifyAlert("ntp", "NTP clock not synced",
                 "SmartRent 2FA login will fail until the clock is set", 60);
+#endif
 
-  smartrentLogin();   // grab a token now so the first press is already fast
-  if (smartrentHasToken()) {
-    LOGN("SmartRent token ready");
+  if (backendCheckReady()) {
+    LOGF("%s ready\n", backendName());
   } else {
-    LOGN("SmartRent login FAILED");
-    notifyAlert("login", "SmartRent login failed at boot",
-                (String("credentials, TFA seed, or Cloudflare block? unlocks will stay broken (") +
-                 smartrentDiag().c_str() + ")").c_str(), 15);
+    LOGF("%s backend NOT ready\n", backendName());
+    notifyAlert("login", "unlock backend unavailable at boot",
+                (String(backendName()) + ": credentials, token, or network? unlocks will stay broken (" +
+                 backendDiagString().c_str() + ")").c_str(), 15);
   }
 
   NimBLEDevice::init("");            // no advertised name -> nothing for scanners to identify
@@ -303,9 +309,9 @@ void loop() {
   }
   notifyPump();   // deliver any queued alerts (no-op while offline)
   if (!clientConnected && WiFi.status() == WL_CONNECTED)
-    smartrentMaintainToken();   // keep the token fresh while idle (skip when offline)
-  if (notifyNotSent("login") && smartrentHasToken())
-    notifyRecovered("login", "SmartRent token recovered");
+    backendMaintain();        // SR: keep the token fresh while idle (HA: no-op)
+  if (notifyNotSent("login") && backendHasCredential())
+    notifyRecovered("login", "unlock backend ready");
   if (!notifyNotSent("ntp") && time(nullptr) > 1000000000)
     notifyRecovered("ntp", "NTP clock synced");
 
@@ -318,7 +324,7 @@ void loop() {
   }
 
   if (needAdvertise) { needAdvertise = false; NimBLEDevice::startAdvertising(); }
-  if (prewarm)       { prewarm = false;       smartrentPrewarm(); }   // warm during the BLE write
+  if (prewarm)       { prewarm = false;       backendPrewarm(); }   // SR: warm TLS during the BLE write
   if (doUnlock)      { doUnlock = false;      performUnlock(); }
   if (authFailed) {
     authFailed = false;

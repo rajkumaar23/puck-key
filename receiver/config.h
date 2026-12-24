@@ -3,6 +3,15 @@
 // Anything account- or deployment-specific lives in secrets.h instead.
 #include <stdint.h>
 
+// ---- Home Assistant backend (see smartrent.h + secrets.h.example) ----------
+// When HA_SERVER/HA_TOKEN/HA_ENTITY_ID are defined the receiver unlocks via
+// HA's REST API instead of the SmartRent cloud, and the whole SmartRent
+// client below compiles out. The request is synchronous on HA's side, so the
+// timeout must cover HA's own SmartRent cloud leg.
+#define HA_HTTP_TIMEOUT_MS    15000  // per-request read timeout (includes HA's cloud leg)
+#define HA_CONNECT_TIMEOUT_MS 3000   // LAN connect budget
+#define HA_TRANSPORT_RETRIES  2      // total attempts on a negative status
+
 // ---- SmartRent cloud API ---------------------------------------------------
 #define SR_HOST        "control.smartrent.com"
 #define SR_BASE_URL    "https://control.smartrent.com"

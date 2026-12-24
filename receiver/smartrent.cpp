@@ -1,4 +1,7 @@
-#include "smartrent.h"
+#include "smartrent.h"   // PK_BACKEND_HA gate (compiles out entirely in HA mode)
+
+#ifndef PK_BACKEND_HA
+
 #include "ca_cert.h"
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
@@ -11,6 +14,8 @@
 #include "notify.h"
 #include "metrics.h"
 #include "logs.h"
+
+const char* backendName() { return "SmartRent"; }
 
 static String srToken = "";
 static time_t srTokenExp = 0;    // epoch seconds when the current access token expires
@@ -279,3 +284,5 @@ void smartrentMaintainToken() {
                  smartrentDiag().c_str() + ")").c_str(), 15);
   }
 }
+
+#endif  // !PK_BACKEND_HA
