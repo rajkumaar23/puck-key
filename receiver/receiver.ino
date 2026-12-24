@@ -16,6 +16,7 @@
 
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "http_push.h"   // one-retry-before-logging for LAN background pushes
 #include <NimBLEDevice.h>
 #include <Adafruit_NeoPixel.h>
 #include <time.h>
@@ -62,39 +63,42 @@ void stamp(const char* label) {
 void sendHeartbeat() {
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
-  if (!http.begin(c, HEARTBEAT_URL)) {
-    LOGN("[uptime] push begin failed");
-    return;
-  }
+  // Self-contained attempt: begin -> headers -> request -> end, so the
+  // transport retry in pushWithRetry() starts a fresh TCP connection.
+  auto attempt = [&]() -> int {
+    if (!http.begin(c, HEARTBEAT_URL)) { http.end(); return -1; }
 #ifdef HEARTBEAT_HEADERS
-  // One config string, headers newline-separated: "X-Api-Key: abc\nX-Env: prod".
-  // Empty or malformed (no colon) lines are skipped.
-  String hdrs = HEARTBEAT_HEADERS;
-  for (size_t start = 0; start < hdrs.length(); ) {
-    int nl = hdrs.indexOf('\n', (int)start);
-    if (nl < 0) nl = (int)hdrs.length();
-    String h = hdrs.substring((int)start, nl);
-    h.trim();
-    int colon = h.indexOf(':');
-    if (colon > 0) http.addHeader(h.substring(0, colon), h.substring(colon + 1));
-    start = (size_t)nl + 1;
-  }
+    // One config string, headers newline-separated: "X-Api-Key: abc\nX-Env: prod".
+    // Empty or malformed (no colon) lines are skipped.
+    String hdrs = HEARTBEAT_HEADERS;
+    for (size_t start = 0; start < hdrs.length(); ) {
+      int nl = hdrs.indexOf('\n', (int)start);
+      if (nl < 0) nl = (int)hdrs.length();
+      String h = hdrs.substring((int)start, nl);
+      h.trim();
+      int colon = h.indexOf(':');
+      if (colon > 0) http.addHeader(h.substring(0, colon), h.substring(colon + 1));
+      start = (size_t)nl + 1;
+    }
 #endif
-  int code;
+    int code;
 #ifdef HEARTBEAT_METHOD
-  if (String(HEARTBEAT_METHOD) == "POST") {
+    if (String(HEARTBEAT_METHOD) == "POST") {
 #ifdef HEARTBEAT_BODY
-    code = http.POST(HEARTBEAT_BODY);
+      code = http.POST(HEARTBEAT_BODY);
 #else
-    code = http.POST("");
+      code = http.POST("");
 #endif
-  } else {
-    code = http.GET();
-  }
+    } else {
+      code = http.GET();
+    }
 #else
-  code = http.GET();   // Uptime Kuma push URL default
+    code = http.GET();   // Uptime Kuma push URL default
 #endif
-  http.end();
+    http.end();
+    return code;
+  };
+  int code = pushWithRetry(attempt);
   LOGF("[uptime] push -> HTTP %d\n", code);
 }
 #endif
