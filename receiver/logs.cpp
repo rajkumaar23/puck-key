@@ -26,6 +26,7 @@
                         // (same reason metrics.cpp includes it).
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "http_push.h"   // one-retry-before-logging for LAN background pushes
 #include <esp_system.h>
 #include <stdarg.h>
 #include <string.h>
@@ -133,13 +134,16 @@ void logsFlush() {
 
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
-  if (!http.begin(c, LOG_URL)) {
-    Serial.println("[logs] push skipped (http begin)");
-    return;
-  }
-  http.addHeader("Content-Type", "application/json");
-  int code = http.POST(b);
-  http.end();
+  // Self-contained attempt so the transport retry re-begins on a fresh TCP
+  // connection (see http_push.h); begin() failure reads as -1 (cannot connect).
+  auto attempt = [&]() -> int {
+    if (!http.begin(c, LOG_URL)) { http.end(); return -1; }
+    http.addHeader("Content-Type", "application/json");
+    int code = http.POST(b);
+    http.end();
+    return code;
+  };
+  int code = pushWithRetry(attempt);
   // Raw Serial only: logging the failure through LOGF would re-buffer it.
   if (code != 204 && code != 200)
     Serial.printf("[logs] push -> HTTP %d (batch of %u dropped)\n", code, n);

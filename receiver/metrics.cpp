@@ -16,6 +16,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "http_push.h"   // one-retry-before-logging for LAN background pushes
 #include <esp_system.h>
 
 // ---- Shared counters (declared extern in metrics.h) --------------------------
@@ -94,10 +95,16 @@ void metricsPush() {
   WiFiClient c; HTTPClient http;
   http.setConnectTimeout(3000);
   String url = String(PUSHGATEWAY_URL) + "/metrics/job/puck-key/instance/qt-py-esp32";
-  if (!http.begin(c, url)) { http.end(); LOGN("[metrics] push skipped (http begin)"); return; }
-  http.addHeader("Content-Type", "text/plain; version=0.0.4");
-  int code = http.POST(b);
-  http.end();
+  // Self-contained attempt so the transport retry re-begins on a fresh TCP
+  // connection (see http_push.h); begin() failure reads as -1 (cannot connect).
+  auto attempt = [&]() -> int {
+    if (!http.begin(c, url)) { http.end(); return -1; }
+    http.addHeader("Content-Type", "text/plain; version=0.0.4");
+    int code = http.POST(b);
+    http.end();
+    return code;
+  };
+  int code = pushWithRetry(attempt);
   LOGF("[metrics] push -> HTTP %d (%u B, heap=%u)\n", code, b.length(), ESP.getFreeHeap());
 }
 
