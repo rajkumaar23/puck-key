@@ -228,7 +228,14 @@ void setup() {
   unlockBegin();
 
   Serial.printf("WiFi \"%s\" ", WIFI_SSID);
-  WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASS);
+  // Disable WiFi modem-sleep: this device runs NimBLE (advertising) and
+  // WiFi concurrently. With power-save ON (core default) the station sleeps
+  // between beacons and outbound TCP then intermittently dies mid-handshake
+  // (HTTPClient -1) or mid-response (-11), producing spurious
+  // transport-failure lines on the background LAN pushes. Mains-powered
+  // device, so the ~10 mA duty-cycle cost is free. Driver-level setting
+  // (esp_wifi_set_ps); survives later WiFi.begin() reconnects.
+  WiFi.mode(WIFI_STA); WiFi.setSleep(false); WiFi.begin(WIFI_SSID, WIFI_PASS);
   unsigned long t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 60000) {
     delay(300); Serial.print(".");
